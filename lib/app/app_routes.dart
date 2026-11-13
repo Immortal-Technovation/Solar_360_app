@@ -46,6 +46,9 @@ import 'package:solar_sales/features/site_survey/presentation/screens/survey_tem
 import 'package:solar_sales/features/solar_design/presentation/screens/solar_design_hub_screen.dart';
 import 'package:solar_sales/features/amc/presentation/screens/amc_visit_detail_screen.dart';
 import 'package:solar_sales/features/amc/presentation/screens/amc_visits_screen.dart';
+import 'package:solar_sales/features/rms/presentation/screens/customer_monitoring_screen.dart';
+import 'package:solar_sales/features/rms/presentation/screens/rms_monitoring_screen.dart';
+import 'package:solar_sales/features/rms/presentation/screens/rms_plant_detail_screen.dart';
 import 'package:solar_sales/features/solar_tasks/presentation/screens/solar_tasks_screen.dart';
 import 'package:solar_sales/features/support/presentation/screens/support_ticket_detail_screen.dart';
 import 'package:solar_sales/features/support/presentation/screens/support_tickets_screen.dart';
@@ -71,6 +74,40 @@ class AppRoutes {
     '/solar/amc/visit': (context) {
       final id = ModalRoute.of(context)!.settings.arguments as String;
       return AmcVisitDetailScreen(visitId: id);
+    },
+    '/solar/monitoring': (_) => const RmsMonitoringScreen(),
+    '/solar/monitoring/plant': (context) {
+      final args = ModalRoute.of(context)?.settings.arguments;
+      String loggerSn = '';
+      String oem = '';
+      if (args is Map) {
+        loggerSn = args['loggerSn']?.toString() ??
+            args['logger_sn']?.toString() ??
+            '';
+        oem = args['oem']?.toString() ?? '';
+      } else if (args is String) {
+        loggerSn = args;
+      }
+      return RmsPlantDetailScreen(loggerSn: loggerSn, oem: oem);
+    },
+    '/customer/monitoring': (_) => const CustomerMonitoringScreen(),
+    '/customer/monitoring/plant': (context) {
+      final args = ModalRoute.of(context)?.settings.arguments;
+      String loggerSn = '';
+      String oem = '';
+      if (args is Map) {
+        loggerSn = args['loggerSn']?.toString() ??
+            args['logger_sn']?.toString() ??
+            '';
+        oem = args['oem']?.toString() ?? '';
+      } else if (args is String) {
+        loggerSn = args;
+      }
+      return RmsPlantDetailScreen(
+        loggerSn: loggerSn,
+        oem: oem,
+        isCustomer: true,
+      );
     },
     '/solar/task-management': (context) {
       final args = ModalRoute.of(context)?.settings.arguments;

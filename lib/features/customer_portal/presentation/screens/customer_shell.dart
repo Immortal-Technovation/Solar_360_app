@@ -7,6 +7,7 @@ import 'package:solar_sales/features/customer_portal/presentation/screens/custom
 import 'package:solar_sales/features/customer_portal/presentation/screens/customer_leads_screen.dart';
 import 'package:solar_sales/features/customer_portal/presentation/screens/customer_support_screen.dart';
 import 'package:solar_sales/features/customer_portal/presentation/widgets/customer_drawer.dart';
+import 'package:solar_sales/features/rms/presentation/screens/customer_monitoring_screen.dart';
 import 'package:solar_sales/features/shell/presentation/shell_scope.dart';
 
 class CustomerShell extends ConsumerStatefulWidget {
@@ -64,9 +65,10 @@ class _CustomerShellState extends ConsumerState<CustomerShell> {
             children: [
               CustomerHomeScreen(
                 onOpenLeads: () => _selectTab(1),
-                onOpenSupport: () => _selectTab(2),
+                onOpenSupport: () => _selectTab(3),
               ),
               const CustomerLeadsScreen(),
+              const CustomerMonitoringScreen(),
               const CustomerSupportScreen(),
               const CustomerAccountScreen(),
             ],

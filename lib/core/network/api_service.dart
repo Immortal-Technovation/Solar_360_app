@@ -100,11 +100,13 @@ class ApiService {
 
   Future<Uint8List> getBytes(
     String endpoint, {
+    Map<String, dynamic>? queryParams,
     Map<String, dynamic>? headers,
   }) async {
     try {
       final response = await _dio.get(
         _path(endpoint),
+        queryParameters: queryParams,
         options: Options(
           responseType: ResponseType.bytes,
           receiveTimeout: const Duration(seconds: 90),

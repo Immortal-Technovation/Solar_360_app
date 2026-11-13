@@ -237,6 +237,20 @@ class ApiEndpoints {
   static String amcContract(String id) => 'amc/contracts/$id';
   static String amcContractRenew(String id) => 'amc/contracts/$id/renew';
 
+  // Solar CRM — RMS / inverter monitoring
+  static const rmsStatus = 'rms/status';
+  static const rmsCredentials = 'rms/credentials';
+  static const rmsOverview = 'rms/overview';
+  static String rmsPlant(String loggerSn) => 'rms/plants/$loggerSn';
+  static const rmsRegister = 'rms/register';
+  static String rmsPlantLink(String loggerSn) => 'rms/plants/$loggerSn/link';
+  static const rmsCandidates = 'rms/candidates';
+  static const rmsReport = 'rms/report';
+  static const customerMonitoring = 'customers/monitoring';
+  static String customerMonitoringPlant(String loggerSn) =>
+      'customers/monitoring/$loggerSn';
+  static const customerMonitoringReport = 'customers/monitoring/report';
+
   // 3D Solar Design (staff + public preview helpers)
   static String solarDesignsForLead(String leadId) =>
       'solar-designs/lead/$leadId';

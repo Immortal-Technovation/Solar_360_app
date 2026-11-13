@@ -33,6 +33,11 @@ const customerPortalTabs = [
     selectedIcon: Icons.assignment_rounded,
   ),
   CustomerPortalTab(
+    label: 'My plant',
+    icon: Icons.solar_power_outlined,
+    selectedIcon: Icons.solar_power_rounded,
+  ),
+  CustomerPortalTab(
     label: 'Support',
     icon: Icons.headset_mic_outlined,
     selectedIcon: Icons.headset_mic_rounded,

@@ -476,6 +476,18 @@ class NavDestinations {
       quickActionSubtitle: 'Post-install maintenance visits',
     ),
     AppDestination(
+      id: 'ge_monitoring',
+      label: 'Monitoring',
+      icon: Icons.solar_power_outlined,
+      selectedIcon: Icons.solar_power_rounded,
+      section: NavSection.solarCrm,
+      kind: NavKind.route,
+      anyOf: ['rms.read', 'rms.update'],
+      route: '/solar/monitoring',
+      quickAction: true,
+      quickActionSubtitle: 'Live inverter fleet',
+    ),
+    AppDestination(
       id: 'ge_support',
       label: 'Support',
       icon: Icons.headset_mic_outlined,

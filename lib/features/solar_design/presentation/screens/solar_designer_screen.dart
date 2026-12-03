@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'package:solar_sales/core/network/api_constants.dart';
+import 'package:solar_sales/core/utils/file_download.dart';
 import 'package:solar_sales/features/auth/presentation/providers/auth_provider.dart';
 import 'package:solar_sales/features/solar_design/presentation/screens/solar_design_preview_screen.dart';
 import 'package:solar_sales/shared/module/module_access.dart';
@@ -14,7 +15,7 @@ import 'package:solar_sales/shared/utils/app_snackbar.dart';
 import 'package:solar_sales/shared/utils/pdf_helper.dart';
 
 /// Hosts the CRM SolarDesigner (`/solar/designs/:id`) for full web parity:
-/// draw roof → auto-fill panels → tools → save → reload.
+/// Map / 3D / Plan / SLD — same React designer as the CRM (WebView).
 ///
 /// Important: do **not** poke the Leaflet DOM on every React re-render.
 /// That was clearing roofs/panels when switching tools.
@@ -38,7 +39,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
   var _loading = true;
   var _hostScriptInjected = false;
   var _openingPreview = false;
-  var _savingPdf = false;
+  var _savingDownload = false;
   String? _error;
   String? _token;
   late final String _designerUrl;
@@ -85,21 +86,26 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
             if (url.isNotEmpty) _openPublicPreview(url);
             return;
           }
-          // Designer "Report" button → blob PDF (WebView can't open blob: URLs)
-          if (msg == 'pdf-status:saving') {
-            showAppSnackBar(context, 'Saving PDF report…');
+          // Designer Report / Plan PNG·SVG / SLD PDF·SVG → blob downloads
+          // (Android WebView can't open blob: URLs natively).
+          if (msg == 'pdf-status:saving' || msg == 'download-status:saving') {
+            showAppSnackBar(context, 'Saving download…');
             return;
           }
-          if (msg == 'pdf-status:error') {
+          if (msg == 'pdf-status:error' || msg == 'download-status:error') {
             showAppSnackBar(
               context,
-              'Could not save the PDF report',
+              'Could not save the download',
               isError: true,
             );
             return;
           }
+          if (msg.startsWith('download:')) {
+            _saveDownloadFromWebDesigner(msg.substring('download:'.length));
+            return;
+          }
           if (msg.startsWith('pdf:')) {
-            _savePdfFromWebDesigner(msg.substring(4));
+            _saveDownloadFromWebDesigner(msg.substring('pdf:'.length));
           }
         },
       )
@@ -220,33 +226,42 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
   window.__solar360Host = true;
 
   /**
-   * Web Report uses downloadBlob → createObjectURL + <a download>.click().
+   * Web Report / Plan / SLD use createObjectURL + <a download>.click().
    * Android WebView navigates to blob: and shows ERR_FILE_NOT_FOUND.
-   * Intercept blob PDF downloads and send bytes to Flutter (PdfHelper).
+   * Intercept blob downloads (pdf / png / svg) and send bytes to Flutter.
    */
-  (function installBlobPdfBridge() {
+  (function installBlobDownloadBridge() {
     if (window.__solar360PdfBridge) return;
     window.__solar360PdfBridge = true;
 
-    function handPdfToApp(blobUrl, filename) {
-      try { Solar360Host.postMessage('pdf-status:saving'); } catch (e) {}
+    function guessName(filename, blob) {
+      var name = (filename || '').trim();
+      if (name) return name;
+      var type = (blob && blob.type) || '';
+      if (type.indexOf('png') !== -1) return 'site-plan.png';
+      if (type.indexOf('svg') !== -1) return 'diagram.svg';
+      return 'Solar-Design-export.pdf';
+    }
+
+    function handBlobToApp(blobUrl, filename) {
+      try { Solar360Host.postMessage('download-status:saving'); } catch (e) {}
       fetch(blobUrl).then(function (res) { return res.blob(); }).then(function (blob) {
         var reader = new FileReader();
         reader.onloadend = function () {
           var dataUrl = reader.result || '';
-          var name = filename || 'Solar-Design-report.pdf';
+          var name = guessName(filename, blob);
           try {
-            Solar360Host.postMessage('pdf:' + name + '\\n' + dataUrl);
+            Solar360Host.postMessage('download:' + name + '\\n' + dataUrl);
           } catch (err) {
-            try { Solar360Host.postMessage('pdf-status:error'); } catch (e2) {}
+            try { Solar360Host.postMessage('download-status:error'); } catch (e2) {}
           }
         };
         reader.onerror = function () {
-          try { Solar360Host.postMessage('pdf-status:error'); } catch (e) {}
+          try { Solar360Host.postMessage('download-status:error'); } catch (e) {}
         };
         reader.readAsDataURL(blob);
       }).catch(function () {
-        try { Solar360Host.postMessage('pdf-status:error'); } catch (e) {}
+        try { Solar360Host.postMessage('download-status:error'); } catch (e) {}
       });
     }
 
@@ -256,7 +271,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       try { href = this.href || this.getAttribute('href') || ''; } catch (e) {}
       var dl = this.getAttribute('download');
       if (dl != null && href.indexOf('blob:') === 0) {
-        handPdfToApp(href, dl || 'Solar-Design-report.pdf');
+        handBlobToApp(href, dl);
         return;
       }
       return origClick.apply(this, arguments);
@@ -270,7 +285,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       if (href.indexOf('blob:') !== 0) return;
       ev.preventDefault();
       ev.stopPropagation();
-      handPdfToApp(href, a.getAttribute('download') || 'Solar-Design-report.pdf');
+      handBlobToApp(href, a.getAttribute('download') || '');
     }, true);
   })();
 
@@ -455,21 +470,32 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  }',
     '}',
 
-    /* —— Map / 3D full-screen toggle (additive only) ——
-       Sit top-right under Leaflet zoom/Labels so it never covers the centered
-       web "Draw the roof" CTA (absolute bottom-3 left-1/2). */
-    '.solar360-fs-btn {',
+    /* —— Map / 3D host controls: Full Screen + Zoom Out ——
+       Stack sits top-right under Leaflet zoom / Labels; clears Draw-the-roof CTA. */
+    '.solar360-map-controls {',
     '  position: absolute !important;',
     '  top: 108px !important;',
-    '  right: 10px !important;',
+    /* Sit left of 3D compass / camera strip (right-3 ≈ 12px + ~44–56px). */
+    '  right: 58px !important;',
     '  bottom: auto !important;',
     '  left: auto !important;',
     '  z-index: 1100 !important;',
+    '  display: flex !important;',
+    '  flex-direction: column !important;',
+    '  align-items: flex-end !important;',
+    '  gap: 8px !important;',
+    '  pointer-events: none !important;',
+    '}',
+    '.solar360-map-controls > button {',
+    '  pointer-events: auto !important;',
+    '}',
+    '.solar360-fs-btn,',
+    '.solar360-zoom-btn {',
     '  display: inline-flex !important;',
     '  align-items: center !important;',
     '  justify-content: center !important;',
     '  gap: 6px !important;',
-    '  max-width: min(168px, calc(100% - 20px)) !important;',
+    '  max-width: min(168px, calc(100vw - 20px)) !important;',
     '  padding: 8px 10px !important;',
     '  border: none !important;',
     '  border-radius: 10px !important;',
@@ -478,12 +504,12 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  font: 600 11px/1.2 system-ui, -apple-system, sans-serif !important;',
     '  letter-spacing: 0.01em !important;',
     '  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.35) !important;',
-    '  pointer-events: auto !important;',
     '  -webkit-tap-highlight-color: transparent !important;',
     '  cursor: pointer !important;',
     '  white-space: nowrap !important;',
     '}',
-    '.solar360-fs-btn svg {',
+    '.solar360-fs-btn svg,',
+    '.solar360-zoom-btn svg {',
     '  width: 14px !important;',
     '  height: 14px !important;',
     '  flex-shrink: 0 !important;',
@@ -492,12 +518,14 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  background: #ea580c !important;',
     '}',
     '@media (max-width: 380px) {',
-    '  .solar360-fs-btn {',
-    '    top: 100px !important;',
+    '  .solar360-map-controls { top: 100px !important; }',
+    '  .solar360-fs-btn,',
+    '  .solar360-zoom-btn {',
     '    padding: 8px !important;',
     '    max-width: 40px !important;',
     '  }',
-    '  .solar360-fs-btn span { display: none !important; }',
+    '  .solar360-fs-btn span,',
+    '  .solar360-zoom-btn span { display: none !important; }',
     '}',
     /* Keep centered Draw-the-roof CTA from stretching under right-side controls */
     'section.relative .absolute[class*="bottom-3"][class*="left-1/2"] {',
@@ -528,10 +556,124 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  z-index: 2000 !important;',
     '  overflow: hidden !important;',
     '}',
-    'html.solar360-map-fs .solar360-fs-btn {',
+    'html.solar360-map-fs .solar360-map-controls {',
+    '  top: max(12px, calc(var(--solar360-top-inset, 0px) + 10px)) !important;',
+    '  right: 58px !important;',
+    '  bottom: auto !important;',
+    '}',
+    '@media (max-width: 380px) {',
+    '  html.solar360-map-fs .solar360-map-controls { right: 52px !important; }',
+    '}',
+    /* Hide Map/3D host controls on Plan / SLD. */
+    'html.solar360-sheet-view .solar360-map-controls {',
+    '  display: none !important;',
+    '}',
+    /* Plan/SLD: Full Screen control (same as Map/3D); pinch zooms the sheet. */
+    '.solar360-sheet-controls { display: none !important; }',
+    'html.solar360-sheet-view .solar360-sheet-controls {',
+    '  display: flex !important;',
+    '}',
+
+    /* —— Plan / SLD sheets (same web UI, phone-friendly scroll) —— */
+    'header .inline-flex.rounded-lg.border {',
+    '  flex-wrap: wrap !important;',
+    '  max-width: 100% !important;',
+    '}',
+    'header .inline-flex.rounded-lg.border > button {',
+    '  min-height: 28px !important;',
+    '  padding-left: 0.5rem !important;',
+    '  padding-right: 0.5rem !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 {',
+    '  display: flex !important;',
+    '  flex-direction: column !important;',
+    '  min-height: 0 !important;',
+    '  overflow: hidden !important;',
+    '  -webkit-overflow-scrolling: touch !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 > .relative.flex.h-full {',
+    '  min-height: 0 !important;',
+    '  height: 100% !important;',
+    '  max-height: 100% !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .overflow-auto {',
+    '  -webkit-overflow-scrolling: touch !important;',
+    '  overscroll-behavior: contain !important;',
+    '  touch-action: pan-x pan-y !important;',
+    '}',
+    'html.solar360-sheet-view [data-solar360-zoom-target="1"] {',
+    '  transform-origin: top center !important;',
+    '  will-change: transform !important;',
+    '}',
+    'html.solar360-sheet-view [data-solar360-zoom-target="1"]:not([data-solar360-pinching="1"]) {',
+    '  transition: transform 0.12s ease-out !important;',
+    '}',
+    /* Same position style as Map Full Screen — under Download/SVG on the right */
+    '.solar360-sheet-controls {',
+    '  position: absolute !important;',
+    '  right: 10px !important;',
+    '  top: 52px !important;',
+    '  left: auto !important;',
+    '  z-index: 40 !important;',
+    '  flex-direction: column !important;',
+    '  align-items: flex-end !important;',
+    '  gap: 8px !important;',
+    '  pointer-events: none !important;',
+    '}',
+    'html.solar360-map-fs .solar360-sheet-controls {',
     '  top: max(12px, calc(var(--solar360-top-inset, 0px) + 10px)) !important;',
     '  right: 10px !important;',
-    '  bottom: auto !important;',
+    '}',
+    '.solar360-sheet-controls > button {',
+    '  pointer-events: auto !important;',
+    '  display: inline-flex !important;',
+    '  align-items: center !important;',
+    '  justify-content: center !important;',
+    '  gap: 6px !important;',
+    '  max-width: min(168px, calc(100vw - 20px)) !important;',
+    '  padding: 8px 10px !important;',
+    '  border: none !important;',
+    '  border-radius: 10px !important;',
+    '  background: #0f172a !important;',
+    '  color: #fff !important;',
+    '  font: 600 11px/1.2 system-ui, -apple-system, sans-serif !important;',
+    '  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.35) !important;',
+    '  -webkit-tap-highlight-color: transparent !important;',
+    '  cursor: pointer !important;',
+    '  white-space: nowrap !important;',
+    '}',
+    '.solar360-sheet-controls > button svg {',
+    '  width: 14px !important;',
+    '  height: 14px !important;',
+    '  flex-shrink: 0 !important;',
+    '}',
+    '.solar360-sheet-controls > button[aria-pressed="true"] {',
+    '  background: #ea580c !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3,',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.left-3.top-3 {',
+    '  z-index: 30 !important;',
+    '  max-width: calc(100% - 1.25rem) !important;',
+    '}',
+    '@media (max-width: 420px) {',
+    '  .solar360-sheet-controls {',
+    '    right: 8px !important;',
+    '    top: 48px !important;',
+    '  }',
+    '  .solar360-sheet-controls > button {',
+    '    padding: 8px !important;',
+    '    max-width: 40px !important;',
+    '  }',
+    '  .solar360-sheet-controls > button span { display: none !important; }',
+    '  html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3 {',
+    '    right: 8px !important;',
+    '    top: 8px !important;',
+    '    gap: 6px !important;',
+    '  }',
+    '  html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.left-3.top-3 {',
+    '    left: 8px !important;',
+    '    top: 8px !important;',
+    '  }',
     '}'
   ].join('\\n');
   document.head.appendChild(style);
@@ -550,6 +692,8 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
 
   var FS_EXPAND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
   var FS_COLLAPSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>';
+  var ZOOM_OUT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></svg>';
+  if (typeof window.__solar360SheetZoom !== 'number') window.__solar360SheetZoom = 1;
 
   function isMapFullscreen() {
     return document.documentElement.classList.contains('solar360-map-fs');
@@ -577,26 +721,262 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       || document.querySelector('.fixed.inset-0.z-40 section.relative');
   }
 
-  function ensureFullscreenButton(root) {
+  /** True only for Plan / SLD — Map & 3D also use absolute inset-0 overlays. */
+  function isPlanOrSldView() {
+    if (document.querySelector('svg[aria-label="Site plan"]')) return true;
+    var buttons = document.querySelectorAll('header button');
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      var label = (b.textContent || '').replace(/\\s+/g, ' ').trim();
+      var selected = /\\bbg-white\\b/.test(b.className || '') && /shadow/.test(b.className || '');
+      if (!selected) continue;
+      if (label === 'Plan' || label.indexOf('Plan') === 0) return true;
+      if (label === 'SLD' || label.indexOf('SLD') === 0) return true;
+    }
+    var overlays = document.querySelectorAll('section.relative > .absolute.inset-0.z-10');
+    for (var j = 0; j < overlays.length; j++) {
+      var t = (overlays[j].textContent || '');
+      if (t.indexOf('SITE PLAN') !== -1) return true;
+      if (t.indexOf('Professional SLD') !== -1) return true;
+      if (t.indexOf('Generate engineering SLD') !== -1) return true;
+      if (t.indexOf('SINGLE LINE DIAGRAM') !== -1) return true;
+      if (t.indexOf('Regenerate') !== -1 && t.indexOf('Drawing') !== -1) return true;
+    }
+    return false;
+  }
+
+  function zoomOutView() {
+    // Map: Leaflet zoom-out on the visible map pane
+    var mapPane = document.querySelector('section.relative .leaflet-container');
+    if (mapPane) {
+      var parent = mapPane.parentElement;
+      var hidden = parent && (/\\binvisible\\b/.test(parent.className || '')
+        || /pointer-events-none/.test(parent.className || ''));
+      if (!hidden) {
+        var zo = mapPane.querySelector('.leaflet-control-zoom-out');
+        if (zo) { zo.click(); return; }
+      }
+    }
+
+    // 3D: wheel zoom-out on the WebGL canvas
+    var canvas = document.querySelector('section.relative canvas');
+    if (!canvas) return;
+    var rect = canvas.getBoundingClientRect();
+    var opts = {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+      deltaX: 0,
+      deltaY: 180,
+      deltaMode: 0
+    };
+    try {
+      canvas.dispatchEvent(new WheelEvent('wheel', opts));
+    } catch (e1) {
+      try {
+        var ev = document.createEvent('Event');
+        ev.initEvent('wheel', true, true);
+        ev.deltaY = 180;
+        canvas.dispatchEvent(ev);
+      } catch (e2) {}
+    }
+  }
+
+  function findActiveSheetRoot() {
+    var overlays = document.querySelectorAll('section.relative > .absolute.inset-0.z-10');
+    for (var i = 0; i < overlays.length; i++) {
+      var el = overlays[i];
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+      var t = el.textContent || '';
+      if (el.querySelector('svg[aria-label="Site plan"]')) return el;
+      if (t.indexOf('SITE PLAN') !== -1) return el;
+      if (t.indexOf('Professional SLD') !== -1) return el;
+      if (t.indexOf('Generate engineering SLD') !== -1) return el;
+      if (t.indexOf('SINGLE LINE DIAGRAM') !== -1) return el;
+      if (t.indexOf('Regenerate') !== -1) return el;
+      if (t.indexOf('Drawing') !== -1 && t.indexOf('Blocks') !== -1) return el;
+    }
+    return overlays.length ? overlays[overlays.length - 1] : null;
+  }
+
+  function findSheetZoomTarget(sheetRoot) {
+    if (!sheetRoot) return null;
+    var existing = sheetRoot.querySelector('[data-solar360-zoom-target="1"]');
+    if (existing) return existing;
+    var scroller = sheetRoot.querySelector('.overflow-auto');
+    if (!scroller) return null;
+    var inner = scroller.firstElementChild;
+    if (!inner) return null;
+    inner.setAttribute('data-solar360-zoom-target', '1');
+    return inner;
+  }
+
+  function applySheetZoom() {
+    var z = window.__solar360SheetZoom;
+    if (typeof z !== 'number' || !(z > 0)) z = 1;
+    z = Math.max(0.5, Math.min(2.5, z));
+    window.__solar360SheetZoom = z;
+    var root = findActiveSheetRoot();
+    var target = findSheetZoomTarget(root);
+    if (!target) return;
+    target.style.transform = z === 1 ? '' : 'scale(' + z + ')';
+    // Expand layout box so overflow-auto can pan the scaled sheet
+    if (z === 1) {
+      target.style.marginBottom = '';
+      target.style.marginRight = '';
+    } else {
+      var h = target.scrollHeight || target.offsetHeight || 0;
+      var w = target.scrollWidth || target.offsetWidth || 0;
+      target.style.marginBottom = Math.max(0, h * (z - 1)) + 'px';
+      target.style.marginRight = Math.max(0, w * (z - 1)) + 'px';
+    }
+  }
+
+  function bumpSheetZoom(delta) {
+    var cur = typeof window.__solar360SheetZoom === 'number' ? window.__solar360SheetZoom : 1;
+    window.__solar360SheetZoom = Math.round((cur + delta) * 100) / 100;
+    applySheetZoom();
+  }
+
+  function pinchDistance(t0, t1) {
+    var dx = t0.clientX - t1.clientX;
+    var dy = t0.clientY - t1.clientY;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  /** Pinch (and ctrl+wheel on desktop WebView) zoom for Plan / SLD sheets. */
+  function wireSheetPinchZoom(sheetRoot) {
+    if (!sheetRoot || sheetRoot.getAttribute('data-solar360-pinch') === '1') return;
+    var scroller = sheetRoot.querySelector('.overflow-auto');
+    if (!scroller) return;
+    sheetRoot.setAttribute('data-solar360-pinch', '1');
+
+    var startDist = 0;
+    var startZoom = 1;
+
+    scroller.addEventListener('touchstart', function (ev) {
+      if (!ev.touches || ev.touches.length !== 2) return;
+      startDist = pinchDistance(ev.touches[0], ev.touches[1]);
+      startZoom = typeof window.__solar360SheetZoom === 'number' ? window.__solar360SheetZoom : 1;
+      var target = findSheetZoomTarget(sheetRoot);
+      if (target) target.setAttribute('data-solar360-pinching', '1');
+    }, { passive: true });
+
+    scroller.addEventListener('touchmove', function (ev) {
+      if (!ev.touches || ev.touches.length !== 2 || !(startDist > 0)) return;
+      try { ev.preventDefault(); } catch (e) {}
+      var dist = pinchDistance(ev.touches[0], ev.touches[1]);
+      var next = startZoom * (dist / startDist);
+      window.__solar360SheetZoom = Math.max(0.5, Math.min(2.5, next));
+      applySheetZoom();
+    }, { passive: false });
+
+    function endPinch() {
+      startDist = 0;
+      var target = findSheetZoomTarget(sheetRoot);
+      if (target) target.removeAttribute('data-solar360-pinching');
+      applySheetZoom();
+    }
+    scroller.addEventListener('touchend', endPinch, { passive: true });
+    scroller.addEventListener('touchcancel', endPinch, { passive: true });
+
+    scroller.addEventListener('wheel', function (ev) {
+      if (!(ev.ctrlKey || ev.metaKey)) return;
+      try { ev.preventDefault(); } catch (e) {}
+      var delta = ev.deltaY > 0 ? -0.12 : 0.12;
+      bumpSheetZoom(delta);
+    }, { passive: false });
+  }
+
+  function ensureSheetHostControls(root) {
+    var sheetRoot = findActiveSheetRoot();
+    if (!sheetRoot) return;
+
+    // Remove old Zoom In/Out buttons if a previous build injected them
+    var oldStack = sheetRoot.querySelector('[data-solar360="sheet-controls"]');
+    if (oldStack) {
+      var staleIn = oldStack.querySelector('[data-solar360="sheet-zoom-in"]');
+      var staleOut = oldStack.querySelector('[data-solar360="sheet-zoom-out"]');
+      if (staleIn) staleIn.remove();
+      if (staleOut) staleOut.remove();
+    }
+
+    var stack = sheetRoot.querySelector('[data-solar360="sheet-controls"]');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.setAttribute('data-solar360', 'sheet-controls');
+      stack.className = 'solar360-sheet-controls';
+      sheetRoot.appendChild(stack);
+    }
+
+    if (!stack.querySelector('[data-solar360="fs-btn"]')) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-solar360', 'fs-btn');
+      btn.className = 'solar360-fs-btn';
+      btn.setAttribute('aria-pressed', isMapFullscreen() ? 'true' : 'false');
+      btn.setAttribute('aria-label', isMapFullscreen() ? 'Exit full screen' : 'View full screen');
+      btn.innerHTML = isMapFullscreen()
+        ? FS_COLLAPSE_ICON + '<span>Exit Full Screen</span>'
+        : FS_EXPAND_ICON + '<span>View Full Screen</span>';
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setMapFullscreen(!isMapFullscreen());
+      }, true);
+      stack.appendChild(btn);
+    }
+
+    wireSheetPinchZoom(sheetRoot);
+    applySheetZoom();
+  }
+
+  function ensureMapHostControls(root) {
     var section = findMapSection(root);
     if (!section) return;
-    if (section.querySelector('[data-solar360="fs-btn"]')) return;
 
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('data-solar360', 'fs-btn');
-    btn.className = 'solar360-fs-btn';
-    btn.setAttribute('aria-pressed', isMapFullscreen() ? 'true' : 'false');
-    btn.setAttribute('aria-label', isMapFullscreen() ? 'Exit full screen' : 'View full screen');
-    btn.innerHTML = isMapFullscreen()
-      ? FS_COLLAPSE_ICON + '<span>Exit Full Screen</span>'
-      : FS_EXPAND_ICON + '<span>View Full Screen</span>';
-    btn.addEventListener('click', function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      setMapFullscreen(!isMapFullscreen());
-    }, true);
-    section.appendChild(btn);
+    var stack = section.querySelector('[data-solar360="map-controls"]');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.setAttribute('data-solar360', 'map-controls');
+      stack.className = 'solar360-map-controls';
+      section.appendChild(stack);
+    }
+
+    if (!stack.querySelector('[data-solar360="fs-btn"]')) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-solar360', 'fs-btn');
+      btn.className = 'solar360-fs-btn';
+      btn.setAttribute('aria-pressed', isMapFullscreen() ? 'true' : 'false');
+      btn.setAttribute('aria-label', isMapFullscreen() ? 'Exit full screen' : 'View full screen');
+      btn.innerHTML = isMapFullscreen()
+        ? FS_COLLAPSE_ICON + '<span>Exit Full Screen</span>'
+        : FS_EXPAND_ICON + '<span>View Full Screen</span>';
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setMapFullscreen(!isMapFullscreen());
+      }, true);
+      stack.appendChild(btn);
+    }
+
+    if (!stack.querySelector('[data-solar360="zoom-out"]')) {
+      var zoomBtn = document.createElement('button');
+      zoomBtn.type = 'button';
+      zoomBtn.setAttribute('data-solar360', 'zoom-out');
+      zoomBtn.className = 'solar360-zoom-btn';
+      zoomBtn.setAttribute('aria-label', 'Zoom out');
+      zoomBtn.innerHTML = ZOOM_OUT_ICON + '<span>Zoom Out</span>';
+      zoomBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        zoomOutView();
+      }, true);
+      stack.appendChild(zoomBtn);
+    }
   }
 
   function notifyClose() {
@@ -683,16 +1063,35 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     } catch (e) {}
   }
 
+  /** Toggle sheet-view class for Plan/SLD; exit map full-screen when leaving Map/3D. */
+  function syncSheetViewMode() {
+    try {
+      var sheet = isPlanOrSldView();
+      var wasSheet = document.documentElement.classList.contains('solar360-sheet-view');
+      document.documentElement.classList.toggle('solar360-sheet-view', !!sheet);
+      if (sheet) {
+        ensureSheetHostControls(document);
+      } else {
+        ensureMapHostControls(document);
+        // Reset sheet zoom when leaving Plan/SLD so next open starts at 1x
+        if (wasSheet) window.__solar360SheetZoom = 1;
+      }
+    } catch (e) {}
+  }
+
   function onDomAdded(root) {
     wireBack(root);
     wirePreviewLinks(root);
-    ensureFullscreenButton(root);
+    ensureMapHostControls(root);
+    ensureSheetHostControls(root);
     ensureUniformPanelColors();
+    syncSheetViewMode();
   }
 
   onDomAdded(document);
   // Analysis finishes async and flips heat map on — poll lightly to keep panels uniform.
   setInterval(ensureUniformPanelColors, 1200);
+  setInterval(syncSheetViewMode, 900);
   var mo = new MutationObserver(function (mutations) {
     for (var i = 0; i < mutations.length; i++) {
       var nodes = mutations[i].addedNodes;
@@ -761,8 +1160,8 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     if (uri.scheme == 'about' || uri.scheme == 'data') {
       return NavigationDecision.navigate;
     }
-    // Report download uses blob: URLs — navigating there shows ERR_FILE_NOT_FOUND.
-    // PDF bytes are handed to Flutter via Solar360Host (see installBlobPdfBridge).
+    // Report / Plan / SLD downloads use blob: URLs — navigating there shows
+    // ERR_FILE_NOT_FOUND. Bytes go to Flutter via Solar360Host bridge.
     if (uri.scheme == 'blob') {
       return NavigationDecision.prevent;
     }
@@ -800,13 +1199,13 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     return NavigationDecision.navigate;
   }
 
-  /// Web Report calls `downloadBlob` → `<a download href="blob:…">`. Bridge that
-  /// into [PdfHelper] so the full report opens like on desktop Chrome.
-  Future<void> _savePdfFromWebDesigner(String payload) async {
-    if (_savingPdf || !mounted) return;
+  /// Web Report / Plan PNG·SVG / SLD PDF·SVG → `<a download href="blob:…">`.
+  /// Bridge into app Downloads (same files as desktop Chrome).
+  Future<void> _saveDownloadFromWebDesigner(String payload) async {
+    if (_savingDownload || !mounted) return;
     final nl = payload.indexOf('\n');
     if (nl <= 0 || nl >= payload.length - 1) {
-      showAppSnackBar(context, 'Could not save the PDF report', isError: true);
+      showAppSnackBar(context, 'Could not save the download', isError: true);
       return;
     }
     final rawName = payload.substring(0, nl).trim();
@@ -814,35 +1213,71 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     final match =
         RegExp(r'^data:([^;]+);base64,(.+)$', dotAll: true).firstMatch(dataUrl);
     if (match == null) {
-      showAppSnackBar(context, 'Could not save the PDF report', isError: true);
+      showAppSnackBar(context, 'Could not save the download', isError: true);
       return;
     }
-    _savingPdf = true;
+    _savingDownload = true;
     try {
-      final bytes = base64Decode(match.group(2)!);
-      final safe = rawName
-          .replaceAll(RegExp(r'[^\w.-]+'), '-')
-          .replaceAll(RegExp(r'^-+|-+$'), '');
-      final filename =
-          '${safe.isEmpty ? 'Solar-Design-report' : safe}${safe.toLowerCase().endsWith('.pdf') ? '' : '.pdf'}';
-      await PdfHelper.saveAndOpen(
-        Uint8List.fromList(bytes),
-        filename: filename,
-      );
+      final mime = (match.group(1) ?? '').toLowerCase();
+      final bytes = Uint8List.fromList(base64Decode(match.group(2)!));
+      final filename = _designerExportFilename(rawName, mime);
+      try {
+        await saveBytesAsDownload(
+          bytes: bytes,
+          fileName: filename,
+          openAfterSave: true,
+        );
+      } catch (_) {
+        // Fallback when MediaStore / Downloads channel is unavailable.
+        await PdfHelper.saveAndOpenBytes(bytes, filename: filename);
+      }
       if (mounted) {
-        showAppSnackBar(context, 'PDF report downloaded');
+        showAppSnackBar(context, _designerExportSuccessMessage(filename));
       }
     } catch (e) {
       if (mounted) {
         showAppSnackBar(
           context,
-          'Could not save the PDF report',
+          'Could not save the download',
           isError: true,
         );
       }
     } finally {
-      _savingPdf = false;
+      _savingDownload = false;
     }
+  }
+
+  String _designerExportFilename(String rawName, String mime) {
+    final safe = rawName
+        .replaceAll(RegExp(r'[^\w.-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final lower = safe.toLowerCase();
+    if (lower.endsWith('.pdf') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.svg') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg')) {
+      return safe.isEmpty ? 'Solar-Design-export.pdf' : safe;
+    }
+    final base = safe.isEmpty ? 'Solar-Design-export' : safe;
+    if (mime.contains('png')) return '$base.png';
+    if (mime.contains('svg')) return '$base.svg';
+    if (mime.contains('jpeg') || mime.contains('jpg')) return '$base.jpg';
+    return '$base.pdf';
+  }
+
+  String _designerExportSuccessMessage(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('-plan.png') || lower.endsWith('-plan.svg')) {
+      return 'Site plan downloaded';
+    }
+    if (lower.contains('-sld.') || lower.endsWith('-sld.pdf') || lower.endsWith('-sld.svg')) {
+      return 'SLD downloaded';
+    }
+    if (lower.endsWith('.png')) return 'PNG downloaded';
+    if (lower.endsWith('.svg')) return 'SVG downloaded';
+    if (lower.contains('report')) return 'PDF report downloaded';
+    return 'Downloaded $filename';
   }
 
   Future<void> _openPublicPreview(String url) async {

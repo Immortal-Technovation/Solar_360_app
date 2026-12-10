@@ -675,29 +675,56 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  -webkit-overflow-scrolling: touch !important;',
     '  overscroll-behavior: contain !important;',
     '  touch-action: pan-x pan-y !important;',
+    /* Room for Drawing/Blocks + Regenerate/PDF/SVG stacked on phones */
+    '  padding-top: 5.75rem !important;',
     '}',
     'html.solar360-sheet-view [data-solar360-zoom-target="1"] {',
     '  transform-origin: top center !important;',
     '  will-change: transform !important;',
+    '  width: 100% !important;',
+    '  max-width: 100% !important;',
+    '  box-sizing: border-box !important;',
     '}',
     'html.solar360-sheet-view [data-solar360-zoom-target="1"]:not([data-solar360-pinching="1"]) {',
     '  transition: transform 0.12s ease-out !important;',
+    '}',
+    /* SLD A3 sheet — full width, correct landscape ratio (no left-stuck card) */
+    'html.solar360-sheet-view svg[aria-label="Professional solar single line diagram"] {',
+    '  width: 100% !important;',
+    '  max-width: 100% !important;',
+    '  height: auto !important;',
+    '  aspect-ratio: 420 / 297 !important;',
+    '  display: block !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .overflow-auto > * {',
+    '  width: 100% !important;',
+    '  max-width: 100% !important;',
+    '  margin-left: 0 !important;',
+    '  margin-right: 0 !important;',
+    '  box-sizing: border-box !important;',
+    '}',
+    /* Block editor drag must receive touches (parent scroller is pan-x/pan-y) */
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 svg.touch-none,',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 svg[class*="touch-none"] {',
+    '  touch-action: none !important;',
     '}',
     /* Same position style as Map Full Screen — under Download/SVG on the right */
     '.solar360-sheet-controls {',
     '  position: absolute !important;',
     '  right: 10px !important;',
-    '  top: 52px !important;',
+    '  top: 88px !important;',
     '  left: auto !important;',
-    '  z-index: 40 !important;',
+    '  z-index: 1200 !important;',
     '  flex-direction: column !important;',
     '  align-items: flex-end !important;',
     '  gap: 8px !important;',
     '  pointer-events: none !important;',
     '}',
     'html.solar360-map-fs .solar360-sheet-controls {',
+    '  position: fixed !important;',
     '  top: max(12px, calc(var(--solar360-top-inset, 0px) + 10px)) !important;',
     '  right: 10px !important;',
+    '  z-index: 2100 !important;',
     '}',
     '.solar360-sheet-controls > button {',
     '  pointer-events: auto !important;',
@@ -725,29 +752,51 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '.solar360-sheet-controls > button[aria-pressed="true"] {',
     '  background: #ea580c !important;',
     '}',
-    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3,',
+    /*
+     * SLD/Plan floating toolbars: on phones Drawing/Blocks (left) collided with
+     * Regenerate/PDF/SVG (right). Stack into two clear rows — keep every control.
+     */
     'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.left-3.top-3 {',
-    '  z-index: 30 !important;',
-    '  max-width: calc(100% - 1.25rem) !important;',
+    '  left: 8px !important;',
+    '  right: auto !important;',
+    '  top: 8px !important;',
+    '  max-width: calc(100% - 16px) !important;',
+    '  z-index: 36 !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3 {',
+    '  left: 8px !important;',
+    '  right: 8px !important;',
+    '  top: 44px !important;',
+    '  max-width: none !important;',
+    '  width: auto !important;',
+    '  display: flex !important;',
+    '  flex-wrap: wrap !important;',
+    '  justify-content: flex-end !important;',
+    '  align-items: center !important;',
+    '  gap: 6px !important;',
+    '  z-index: 35 !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3 > button,',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.left-3.top-3 > button {',
+    '  flex-shrink: 0 !important;',
     '}',
     '@media (max-width: 420px) {',
     '  .solar360-sheet-controls {',
     '    right: 8px !important;',
-    '    top: 48px !important;',
+    '    top: 84px !important;',
     '  }',
     '  .solar360-sheet-controls > button {',
     '    padding: 8px !important;',
     '    max-width: 40px !important;',
     '  }',
     '  .solar360-sheet-controls > button span { display: none !important; }',
-    '  html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3 {',
-    '    right: 8px !important;',
-    '    top: 8px !important;',
-    '    gap: 6px !important;',
+    '  html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .overflow-auto {',
+    '    padding-top: 5.5rem !important;',
     '  }',
-    '  html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.left-3.top-3 {',
-    '    left: 8px !important;',
-    '    top: 8px !important;',
+    '  html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3 > button {',
+    '    padding-left: 0.5rem !important;',
+    '    padding-right: 0.5rem !important;',
+    '    font-size: 11px !important;',
     '  }',
     '}'
   ].join('\\n');
@@ -1169,15 +1218,28 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     try {
       var sheet = isPlanOrSldView();
       var is3d = is3dView();
+      var tab = selectedViewLabel();
       var wasSheet = document.documentElement.classList.contains('solar360-sheet-view');
+      var prevTab = window.__solar360SheetTab || '';
       document.documentElement.classList.toggle('solar360-sheet-view', !!sheet);
       document.documentElement.classList.toggle('solar360-3d-view', !!is3d && !sheet);
+      // Pinch-zoom from Plan was carrying into SLD and leaving the diagram skewed.
+      if (sheet && (tab === 'Plan' || tab === 'SLD') && prevTab !== tab) {
+        window.__solar360SheetZoom = 1;
+        window.__solar360SheetTab = tab;
+        try { applySheetZoom(); } catch (eZoom) {}
+      } else if (!sheet) {
+        window.__solar360SheetTab = tab || '';
+      }
       if (sheet) {
         ensureSheetHostControls(document);
       } else {
         ensureMapHostControls(document);
         // Reset sheet zoom when leaving Plan/SLD so next open starts at 1x
-        if (wasSheet) window.__solar360SheetZoom = 1;
+        if (wasSheet) {
+          window.__solar360SheetZoom = 1;
+          window.__solar360SheetTab = '';
+        }
       }
     } catch (e) {}
   }

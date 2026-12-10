@@ -40,6 +40,8 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
   var _hostScriptInjected = false;
   var _openingPreview = false;
   var _savingDownload = false;
+  /// Ignores stale bridge errors after a successful save (e.g. revoked blob fetch).
+  DateTime? _downloadSucceededAt;
   String? _error;
   String? _token;
   late final String _designerUrl;
@@ -93,6 +95,14 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
             return;
           }
           if (msg == 'pdf-status:error' || msg == 'download-status:error') {
+            // SVG export can fire a late blob-fetch error after Flutter already
+            // saved the file — do not overwrite the success snackbar.
+            if (_savingDownload) return;
+            final okAt = _downloadSucceededAt;
+            if (okAt != null &&
+                DateTime.now().difference(okAt) < const Duration(seconds: 4)) {
+              return;
+            }
             showAppSnackBar(
               context,
               'Could not save the download',
@@ -1210,8 +1220,13 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     }
     final rawName = payload.substring(0, nl).trim();
     final dataUrl = payload.substring(nl + 1).trim();
-    final match =
-        RegExp(r'^data:([^;]+);base64,(.+)$', dotAll: true).firstMatch(dataUrl);
+    // SVG blobs use `data:image/svg+xml;charset=utf-8;base64,…` — allow
+    // optional mime parameters between type and `base64`.
+    final match = RegExp(
+      r'^data:([^;,]+)(?:;[^;]*?)*;base64,(.+)$',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(dataUrl);
     if (match == null) {
       showAppSnackBar(context, 'Could not save the download', isError: true);
       return;
@@ -1221,16 +1236,29 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       final mime = (match.group(1) ?? '').toLowerCase();
       final bytes = Uint8List.fromList(base64Decode(match.group(2)!));
       final filename = _designerExportFilename(rawName, mime);
+      // Many Android devices have no SVG viewer; opening after a successful
+      // MediaStore write throws and falsely shows "Could not save…".
+      final isSvg =
+          filename.toLowerCase().endsWith('.svg') || mime.contains('svg');
       try {
         await saveBytesAsDownload(
           bytes: bytes,
           fileName: filename,
-          openAfterSave: true,
+          openAfterSave: !isSvg,
         );
       } catch (_) {
         // Fallback when MediaStore / Downloads channel is unavailable.
-        await PdfHelper.saveAndOpenBytes(bytes, filename: filename);
+        if (isSvg) {
+          try {
+            await PdfHelper.saveAndOpenBytes(bytes, filename: filename);
+          } catch (_) {
+            // Temp write may succeed while open fails — file is still saved.
+          }
+        } else {
+          await PdfHelper.saveAndOpenBytes(bytes, filename: filename);
+        }
       }
+      _downloadSucceededAt = DateTime.now();
       if (mounted) {
         showAppSnackBar(context, _designerExportSuccessMessage(filename));
       }

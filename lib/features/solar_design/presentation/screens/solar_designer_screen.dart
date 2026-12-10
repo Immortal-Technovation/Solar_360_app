@@ -481,7 +481,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '}',
 
     /* —— Map / 3D host controls: Full Screen + Zoom Out ——
-       Stack sits top-right under Leaflet zoom / Labels; clears Draw-the-roof CTA. */
+       Map: under Leaflet zoom. 3D: top-right so they never cover Sun Date/Time. */
     '.solar360-map-controls {',
     '  position: absolute !important;',
     '  top: 108px !important;',
@@ -495,6 +495,14 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  align-items: flex-end !important;',
     '  gap: 8px !important;',
     '  pointer-events: none !important;',
+    '}',
+    /* 3D pane is short on phones — keep FS/Zoom at the top-right, clear of sun card */
+    'html.solar360-3d-view .solar360-map-controls {',
+    '  top: 10px !important;',
+    '  right: 58px !important;',
+    '}',
+    'html.solar360-3d-view.solar360-map-fs .solar360-map-controls {',
+    '  top: max(12px, calc(var(--solar360-top-inset, 0px) + 10px)) !important;',
     '}',
     '.solar360-map-controls > button {',
     '  pointer-events: auto !important;',
@@ -529,6 +537,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '}',
     '@media (max-width: 380px) {',
     '  .solar360-map-controls { top: 100px !important; }',
+    '  html.solar360-3d-view .solar360-map-controls { top: 8px !important; }',
     '  .solar360-fs-btn,',
     '  .solar360-zoom-btn {',
     '    padding: 8px !important;',
@@ -536,6 +545,25 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  }',
     '  .solar360-fs-btn span,',
     '  .solar360-zoom-btn span { display: none !important; }',
+    '}',
+    /* 3D: compact FS/Zoom labels on typical phone widths so sun card has room */
+    '@media (max-width: 430px) {',
+    '  html.solar360-3d-view .solar360-fs-btn,',
+    '  html.solar360-3d-view .solar360-zoom-btn {',
+    '    padding: 8px !important;',
+    '    max-width: 40px !important;',
+    '  }',
+    '  html.solar360-3d-view .solar360-fs-btn span,',
+    '  html.solar360-3d-view .solar360-zoom-btn span { display: none !important; }',
+    '}',
+    /* 3D Sun Date/Time card — keep a right gutter for Full Screen / Zoom Out */
+    'html.solar360-3d-view section.relative .absolute.bottom-3.left-3,',
+    'html.solar360-3d-view section.relative .absolute[class*="bottom-3"][class*="left-3"] {',
+    '  max-width: min(340px, calc(100% - 5.75rem)) !important;',
+    '  width: min(340px, calc(100% - 5.75rem)) !important;',
+    '  right: auto !important;',
+    '  z-index: 40 !important;',
+    '  box-sizing: border-box !important;',
     '}',
     /* Keep centered Draw-the-roof CTA from stretching under right-side controls */
     'section.relative .absolute[class*="bottom-3"][class*="left-1/2"] {',
@@ -731,18 +759,27 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       || document.querySelector('.fixed.inset-0.z-40 section.relative');
   }
 
-  /** True only for Plan / SLD — Map & 3D also use absolute inset-0 overlays. */
-  function isPlanOrSldView() {
-    if (document.querySelector('svg[aria-label="Site plan"]')) return true;
+  /** Selected header view tab label (Map / 3D / Plan / SLD), or ''. */
+  function selectedViewLabel() {
     var buttons = document.querySelectorAll('header button');
     for (var i = 0; i < buttons.length; i++) {
       var b = buttons[i];
       var label = (b.textContent || '').replace(/\\s+/g, ' ').trim();
       var selected = /\\bbg-white\\b/.test(b.className || '') && /shadow/.test(b.className || '');
       if (!selected) continue;
-      if (label === 'Plan' || label.indexOf('Plan') === 0) return true;
-      if (label === 'SLD' || label.indexOf('SLD') === 0) return true;
+      if (label === 'Map' || label.indexOf('Map') === 0) return 'Map';
+      if (label === '3D' || label.indexOf('3D') === 0) return '3D';
+      if (label === 'Plan' || label.indexOf('Plan') === 0) return 'Plan';
+      if (label === 'SLD' || label.indexOf('SLD') === 0) return 'SLD';
     }
+    return '';
+  }
+
+  /** True only for Plan / SLD — Map & 3D also use absolute inset-0 overlays. */
+  function isPlanOrSldView() {
+    if (document.querySelector('svg[aria-label="Site plan"]')) return true;
+    var tab = selectedViewLabel();
+    if (tab === 'Plan' || tab === 'SLD') return true;
     var overlays = document.querySelectorAll('section.relative > .absolute.inset-0.z-10');
     for (var j = 0; j < overlays.length; j++) {
       var t = (overlays[j].textContent || '');
@@ -751,6 +788,23 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       if (t.indexOf('Generate engineering SLD') !== -1) return true;
       if (t.indexOf('SINGLE LINE DIAGRAM') !== -1) return true;
       if (t.indexOf('Regenerate') !== -1 && t.indexOf('Drawing') !== -1) return true;
+    }
+    return false;
+  }
+
+  /** 3D view — Sun Date/Time card is present; host controls must sit top-right. */
+  function is3dView() {
+    if (isPlanOrSldView()) return false;
+    if (selectedViewLabel() === '3D') return true;
+    var overlays = document.querySelectorAll('section.relative > .absolute.inset-0.z-10');
+    for (var i = 0; i < overlays.length; i++) {
+      var el = overlays[i];
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+      var t = el.textContent || '';
+      if (t.indexOf('Sun path') !== -1) return true;
+      if (t.indexOf('JUN 21') !== -1 || t.indexOf('DEC 21') !== -1) return true;
+      if (el.querySelector('canvas') && t.indexOf('Panel info') !== -1) return true;
     }
     return false;
   }
@@ -1073,12 +1127,14 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     } catch (e) {}
   }
 
-  /** Toggle sheet-view class for Plan/SLD; exit map full-screen when leaving Map/3D. */
+  /** Toggle sheet/3D classes; keep host controls placed for the active view. */
   function syncSheetViewMode() {
     try {
       var sheet = isPlanOrSldView();
+      var is3d = is3dView();
       var wasSheet = document.documentElement.classList.contains('solar360-sheet-view');
       document.documentElement.classList.toggle('solar360-sheet-view', !!sheet);
+      document.documentElement.classList.toggle('solar360-3d-view', !!is3d && !sheet);
       if (sheet) {
         ensureSheetHostControls(document);
       } else {

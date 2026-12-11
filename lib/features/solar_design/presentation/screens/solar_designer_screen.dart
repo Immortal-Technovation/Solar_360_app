@@ -9,6 +9,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:solar_sales/core/network/api_constants.dart';
 import 'package:solar_sales/core/utils/file_download.dart';
 import 'package:solar_sales/features/auth/presentation/providers/auth_provider.dart';
+import 'package:solar_sales/features/solar_design/data/panel_gap_aligner.dart';
+import 'package:solar_sales/features/solar_design/presentation/providers/solar_design_providers.dart';
 import 'package:solar_sales/features/solar_design/presentation/screens/solar_design_preview_screen.dart';
 import 'package:solar_sales/shared/module/module_access.dart';
 import 'package:solar_sales/shared/utils/app_snackbar.dart';
@@ -40,6 +42,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
   var _hostScriptInjected = false;
   var _openingPreview = false;
   var _savingDownload = false;
+  var _aligningPanels = false;
   /// Ignores stale bridge errors after a successful save (e.g. revoked blob fetch).
   DateTime? _downloadSucceededAt;
   String? _error;
@@ -80,6 +83,17 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
           if (!mounted) return;
           if (msg == 'close') {
             Navigator.of(context).maybePop();
+            return;
+          }
+          if (msg == 'align-panels') {
+            _alignPanelsAndReload();
+            return;
+          }
+          if (msg == 'overlap-hint') {
+            showAppSnackBar(
+              context,
+              'Gap too tight to drag — tap Align panels to close gaps',
+            );
             return;
           }
           // Share dialog "Open preview" (target=_blank /p/<code>)
@@ -817,6 +831,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
   var FS_EXPAND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
   var FS_COLLAPSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>';
   var ZOOM_OUT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></svg>';
+  var ALIGN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/><path d="M15 10l4 2-4 2"/></svg>';
   if (typeof window.__solar360SheetZoom !== 'number') window.__solar360SheetZoom = 1;
 
   function isMapFullscreen() {
@@ -1127,7 +1142,46 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       }, true);
       stack.appendChild(zoomBtn);
     }
+
+    // Close accidental panel gaps when drag is blocked by "Overlaps another panel".
+    if (!stack.querySelector('[data-solar360="align-panels"]')) {
+      var alignBtn = document.createElement('button');
+      alignBtn.type = 'button';
+      alignBtn.setAttribute('data-solar360', 'align-panels');
+      alignBtn.className = 'solar360-zoom-btn';
+      alignBtn.setAttribute('aria-label', 'Align panels');
+      alignBtn.setAttribute('title', 'Close gaps between panels on this roof');
+      alignBtn.innerHTML = ALIGN_ICON + '<span>Align panels</span>';
+      alignBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        try { Solar360Host.postMessage('align-panels'); } catch (e) {}
+      }, true);
+      stack.appendChild(alignBtn);
+    }
   }
+
+  /** When web toast says panels overlap, tip the user toward Align panels. */
+  (function watchOverlapToasts() {
+    if (window.__solar360OverlapWatch) return;
+    window.__solar360OverlapWatch = true;
+    var lastAt = 0;
+    try {
+      var mo = new MutationObserver(function () {
+        var nodes = document.querySelectorAll('[role="status"], [class*="toast"], [class*="Toast"]');
+        for (var i = 0; i < nodes.length; i++) {
+          var t = (nodes[i].textContent || '');
+          if (t.indexOf('Overlaps another panel') === -1) continue;
+          var now = Date.now();
+          if (now - lastAt < 2500) return;
+          lastAt = now;
+          try { Solar360Host.postMessage('overlap-hint'); } catch (e) {}
+          return;
+        }
+      });
+      mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  })();
 
   function notifyClose() {
     try { Solar360Host.postMessage('close'); } catch (e) {}
@@ -1362,6 +1416,83 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     }
 
     return NavigationDecision.navigate;
+  }
+
+  /// Snaps panel centres onto each roof's grid and reloads the designer.
+  /// Work-around when WebView drag rejects gap-closing with "Overlaps another panel".
+  Future<void> _alignPanelsAndReload() async {
+    if (_aligningPanels || !mounted) return;
+    _aligningPanels = true;
+    showAppSnackBar(context, 'Aligning panels…');
+    try {
+      final api = ref.read(solarDesignApiProvider);
+      final detail = await api.getById(widget.designId);
+      final lat = detail.centerLat;
+      final lng = detail.centerLng;
+      if (lat == null || lng == null) {
+        if (mounted) {
+          showAppSnackBar(context, 'Design has no map location', isError: true);
+        }
+        return;
+      }
+      final before = detail.design;
+      final aligned = PanelGapAligner.align(
+        Map<String, dynamic>.from(before),
+        centerLat: lat,
+        centerLng: lng,
+      );
+      final beforePanels = before['panels'];
+      final afterPanels = aligned['panels'];
+      final unchanged = identical(aligned, before) ||
+          (beforePanels is List &&
+              afterPanels is List &&
+              beforePanels.length == afterPanels.length &&
+              _panelListsEqual(beforePanels, afterPanels));
+      if (unchanged) {
+        if (mounted) {
+          showAppSnackBar(context, 'Panels already aligned');
+        }
+        return;
+      }
+      await api.save(
+        id: widget.designId,
+        body: {
+          'name': detail.name,
+          'center_lat': lat,
+          'center_lng': lng,
+          'map_zoom': detail.mapZoom,
+          'design': aligned,
+        },
+      );
+      if (!mounted) return;
+      showAppSnackBar(context, 'Panels aligned');
+      final controller = _controller;
+      if (controller != null) {
+        await controller.reload();
+      }
+    } catch (e) {
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          'Could not align panels',
+          isError: true,
+        );
+      }
+    } finally {
+      _aligningPanels = false;
+    }
+  }
+
+  bool _panelListsEqual(List before, List after) {
+    for (var i = 0; i < before.length; i++) {
+      final a = before[i];
+      final b = after[i];
+      if (a is! Map || b is! Map) return false;
+      if ('${a['lat']}' != '${b['lat']}' || '${a['lng']}' != '${b['lng']}') {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Web Report / Plan PNG·SVG / SLD PDF·SVG → `<a download href="blob:…">`.

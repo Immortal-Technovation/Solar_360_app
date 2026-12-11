@@ -686,6 +686,8 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  max-height: 100% !important;',
     '}',
     'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .overflow-auto {',
+    '  overflow-x: auto !important;',
+    '  overflow-y: auto !important;',
     '  -webkit-overflow-scrolling: touch !important;',
     '  overscroll-behavior: contain !important;',
     '  touch-action: pan-x pan-y !important;',
@@ -693,7 +695,8 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  padding-top: 5.75rem !important;',
     '}',
     'html.solar360-sheet-view [data-solar360-zoom-target="1"] {',
-    '  transform-origin: top center !important;',
+    /* top left so scale grows into scrollable margin (left+right pan both work) */
+    '  transform-origin: top left !important;',
     '  will-change: transform !important;',
     '  width: 100% !important;',
     '  max-width: 100% !important;',
@@ -988,14 +991,30 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     if (!target) return;
     target.style.transform = z === 1 ? '' : 'scale(' + z + ')';
     // Expand layout box so overflow-auto can pan the scaled sheet
+    // equally left/right (and down). Left margin was missing before, so
+    // zoomed Plan/SLD could only pan to the right.
     if (z === 1) {
+      target.style.marginTop = '';
       target.style.marginBottom = '';
+      target.style.marginLeft = '';
       target.style.marginRight = '';
     } else {
       var h = target.scrollHeight || target.offsetHeight || 0;
       var w = target.scrollWidth || target.offsetWidth || 0;
-      target.style.marginBottom = Math.max(0, h * (z - 1)) + 'px';
-      target.style.marginRight = Math.max(0, w * (z - 1)) + 'px';
+      var extraW = Math.max(0, w * (z - 1));
+      var extraH = Math.max(0, h * (z - 1));
+      // top-left origin → content grows right/down; still add a little left
+      // gutter so users can pan past the left edge the same as the right.
+      var gutter = Math.max(24, Math.round(extraW * 0.15));
+      target.style.marginTop = '';
+      target.style.marginLeft = gutter + 'px';
+      target.style.marginRight = (extraW + gutter) + 'px';
+      target.style.marginBottom = extraH + 'px';
+      var scroller = target.parentElement;
+      if (scroller && /overflow-auto/.test(scroller.className || '')) {
+        // Start with a left gutter visible so first pan can go either way.
+        if (scroller.scrollLeft < 1) scroller.scrollLeft = gutter;
+      }
     }
   }
 

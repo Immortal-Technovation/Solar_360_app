@@ -16,10 +16,20 @@ class AmcAccess {
     return auth.hasAny(const [read, create, update, delete]);
   }
 
-  /// Start AMC, extra visit, renew (web uses `amc.create` only).
+  /// Start AMC, extra visit, renew, edit contract (API: `amc.create` **or**
+  /// `amc.update`).
   static bool canCreate(AuthState auth) {
     if (auth.isCustomerSession) return false;
-    return auth.hasPermission(create);
+    return auth.hasAny(const [create, update]);
+  }
+
+  /// Raise a Support ticket from a visit (API: `amc.update`).
+  static bool canRaiseTicket(AuthState auth) => canUpdate(auth);
+
+  /// Open the linked Support ticket from a visit.
+  static bool canOpenSupportTicket(AuthState auth) {
+    if (auth.isCustomerSession) return false;
+    return auth.hasAny(const ['solar.support.read', 'support_ticket.read']);
   }
 
   /// Complete visit, checklist, photos, assignee (web: `amc.update`).

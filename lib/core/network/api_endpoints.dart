@@ -233,6 +233,8 @@ class ApiEndpoints {
   static const amcVisits = 'amc/visits';
   static String amcVisit(String id) => 'amc/visits/$id';
   static String amcVisitPhotos(String id) => 'amc/visits/$id/photos';
+  static String amcVisitSupportTicket(String id) =>
+      'amc/visits/$id/support-ticket';
   static const amcContracts = 'amc/contracts';
   static String amcContract(String id) => 'amc/contracts/$id';
   static String amcContractRenew(String id) => 'amc/contracts/$id/renew';

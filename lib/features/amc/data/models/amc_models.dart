@@ -44,8 +44,58 @@ class AmcChecklistItem {
   }
 }
 
+/// `visit_scope` from meta / summary / visits: `company` or `assigned`.
+const amcScopeCompany = 'company';
+const amcScopeAssigned = 'assigned';
+
+String amcScopeFromJson(Map<String, dynamic> json) {
+  final raw = asString(json['visit_scope']).isNotEmpty
+      ? asString(json['visit_scope'])
+      : asString(json['scope']);
+  final v = raw.trim().toLowerCase();
+  if (v == amcScopeAssigned) return amcScopeAssigned;
+  if (v == amcScopeCompany) return amcScopeCompany;
+  return '';
+}
+
+class AmcSupportTicketRef {
+  const AmcSupportTicketRef({
+    required this.id,
+    this.ticketNumber = '',
+    this.subject = '',
+    this.status = '',
+  });
+
+  final String id;
+  final String ticketNumber;
+  final String subject;
+  final String status;
+
+  factory AmcSupportTicketRef.fromJson(Map<String, dynamic> json) {
+    return AmcSupportTicketRef(
+      id: asString(json['id']),
+      ticketNumber: asString(json['ticket_number']),
+      subject: asString(json['subject']),
+      status: asString(json['status']),
+    );
+  }
+
+  String get label {
+    if (ticketNumber.isNotEmpty) return ticketNumber;
+    return id;
+  }
+}
+
+class AmcRaisedTicket {
+  const AmcRaisedTicket({required this.visit, this.ticket});
+
+  final AmcVisit visit;
+  final AmcSupportTicketRef? ticket;
+}
+
 class AmcMeta {
   const AmcMeta({
+    this.visitScope = '',
     this.visitsPerYear = const [1, 2, 3, 4],
     this.contractStatuses = const ['draft', 'active', 'expired', 'cancelled'],
     this.visitStatuses = const [
@@ -58,6 +108,7 @@ class AmcMeta {
     this.checklist = const [],
   });
 
+  final String visitScope;
   final List<int> visitsPerYear;
   final List<String> contractStatuses;
   final List<String> visitStatuses;
@@ -73,6 +124,7 @@ class AmcMeta {
       }
     }
     return AmcMeta(
+      visitScope: amcScopeFromJson(json),
       visitsPerYear: visits.isEmpty ? const [1, 2, 3, 4] : visits,
       contractStatuses: _stringList(json['contract_statuses'], const [
         'draft',
@@ -107,6 +159,7 @@ class AmcMeta {
 
 class AmcSummary {
   const AmcSummary({
+    this.visitScope = '',
     this.plants = 0,
     this.amcActive = 0,
     this.overdue = 0,
@@ -116,6 +169,7 @@ class AmcSummary {
     this.scheduled = 0,
   });
 
+  final String visitScope;
   final int plants;
   final int amcActive;
   final int overdue;
@@ -126,6 +180,7 @@ class AmcSummary {
 
   factory AmcSummary.fromJson(Map<String, dynamic> json) {
     return AmcSummary(
+      visitScope: amcScopeFromJson(json),
       plants: asInt(json['plants']),
       amcActive: asInt(json['amc_active']),
       overdue: asInt(json['overdue']),
@@ -412,10 +467,12 @@ class AmcVisitListResult {
   const AmcVisitListResult({
     this.data = const [],
     this.summary = const AmcVisitListSummary(),
+    this.visitScope = '',
   });
 
   final List<AmcVisit> data;
   final AmcVisitListSummary summary;
+  final String visitScope;
 
   factory AmcVisitListResult.fromJson(Map<String, dynamic> json) {
     final raw = json['data'];
@@ -428,6 +485,7 @@ class AmcVisitListResult {
     final summaryRaw = json['summary'];
     return AmcVisitListResult(
       data: visits,
+      visitScope: amcScopeFromJson(json),
       summary: summaryRaw is Map
           ? AmcVisitListSummary.fromJson(
               Map<String, dynamic>.from(summaryRaw),
@@ -456,6 +514,7 @@ class AmcVisit {
     this.customerSignoff = false,
     this.photos = const [],
     this.supportTicketId,
+    this.supportTicket,
     this.plant,
     this.contract,
     this.createdAt,
@@ -481,12 +540,23 @@ class AmcVisit {
   final bool customerSignoff;
   final List<String> photos;
   final String? supportTicketId;
+  final AmcSupportTicketRef? supportTicket;
   final AmcPlantRef? plant;
   final AmcContractRef? contract;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final AmcAssignee? creator;
   final AmcAssignee? updater;
+
+  /// Linked Support ticket id (from nested `support_ticket` or flat id).
+  String? get linkedTicketId {
+    final nested = supportTicket?.id ?? '';
+    if (nested.isNotEmpty) return nested;
+    final flat = supportTicketId ?? '';
+    return flat.isEmpty ? null : flat;
+  }
+
+  bool get hasSupportTicket => linkedTicketId != null;
 
   bool get isOpen => status == 'scheduled' || status == 'in_progress';
   bool get isCompleted => status == 'completed';
@@ -509,6 +579,7 @@ class AmcVisit {
     bool? customerSignoff,
     List<String>? photos,
     String? supportTicketId,
+    AmcSupportTicketRef? supportTicket,
     AmcPlantRef? plant,
     AmcContractRef? contract,
     DateTime? createdAt,
@@ -535,6 +606,7 @@ class AmcVisit {
       customerSignoff: customerSignoff ?? this.customerSignoff,
       photos: photos ?? this.photos,
       supportTicketId: supportTicketId ?? this.supportTicketId,
+      supportTicket: supportTicket ?? this.supportTicket,
       plant: plant ?? this.plant,
       contract: contract ?? this.contract,
       createdAt: createdAt ?? this.createdAt,
@@ -591,6 +663,13 @@ class AmcVisit {
       }
     }
     final assigneeIdRaw = asString(json['assignee_id']);
+    AmcSupportTicketRef? supportTicket;
+    final rawTicket = json['support_ticket'];
+    if (rawTicket is Map) {
+      supportTicket =
+          AmcSupportTicketRef.fromJson(Map<String, dynamic>.from(rawTicket));
+      if (supportTicket.id.isEmpty) supportTicket = null;
+    }
     AmcAssignee? creator;
     final rawCreator = json['creator'];
     if (rawCreator is Map) {
@@ -623,6 +702,7 @@ class AmcVisit {
       supportTicketId: asString(json['support_ticket_id']).isEmpty
           ? null
           : asString(json['support_ticket_id']),
+      supportTicket: supportTicket,
       plant: plant,
       contract: contract,
       createdAt: parseDate(json['created_at']),

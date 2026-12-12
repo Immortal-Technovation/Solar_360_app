@@ -11,6 +11,7 @@ import 'package:solar_sales/features/amc/presentation/amc_access.dart';
 import 'package:solar_sales/features/amc/presentation/providers/amc_providers.dart';
 import 'package:solar_sales/features/amc/presentation/widgets/amc_status_chip.dart';
 import 'package:solar_sales/features/auth/presentation/providers/auth_provider.dart';
+import 'package:solar_sales/features/auth/presentation/providers/auth_state.dart';
 import 'package:solar_sales/shared/utils/app_snackbar.dart';
 import 'package:solar_sales/shared/utils/formatters.dart';
 import 'package:solar_sales/shared/widgets/app_bar.dart';
@@ -252,6 +253,160 @@ class _AmcVisitDetailScreenState extends ConsumerState<AmcVisitDetailScreen> {
       setState(() => _saving = false);
       showAppSnackBar(context, cleanError(e), isError: true);
     }
+  }
+
+  Future<void> _raiseSupportTicket() async {
+    if (!AmcAccess.canRaiseTicket(ref.read(authProvider))) {
+      showAppSnackBar(context, 'No permission to raise tickets', isError: true);
+      return;
+    }
+    final visit = _visit;
+    if (visit == null || visit.hasSupportTicket) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Raise Support ticket?'),
+        content: const Text(
+          'A Support ticket will be created for this plant from the saved '
+          'visit details. Save the visit first so your latest findings are '
+          'included. Only one ticket can be raised per visit.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Raise ticket'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final result =
+          await ref.read(amcApiServiceProvider).raiseSupportTicket(visit.id);
+      if (!mounted) return;
+      setState(() {
+        _visit = result.visit;
+        _saving = false;
+      });
+      final number = result.ticket?.ticketNumber ?? '';
+      showAppSnackBar(
+        context,
+        number.isEmpty
+            ? 'Support ticket raised'
+            : 'Support ticket $number raised',
+      );
+      ref.read(amcHomeProvider.notifier).refresh();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      if (e is ApiException && e.statusCode == 401) {
+        await ref.read(authProvider.notifier).logout();
+        return;
+      }
+      showAppSnackBar(context, cleanError(e), isError: true);
+    }
+  }
+
+  void _openSupportTicket(String ticketId) {
+    Navigator.of(context).pushNamed('/support/detail', arguments: ticketId);
+  }
+
+  Widget _supportTicketSection(
+    BuildContext context,
+    AmcVisit current,
+    AuthState auth,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final canRaise = AmcAccess.canRaiseTicket(auth);
+    final ticket = current.supportTicket;
+    final ticketId = current.linkedTicketId;
+
+    if (ticketId == null && !canRaise) return const SizedBox.shrink();
+
+    final titleStyle = Theme.of(context)
+        .textTheme
+        .titleMedium
+        ?.copyWith(fontWeight: FontWeight.w800);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Support ticket', style: titleStyle),
+          const SizedBox(height: 8),
+          if (ticketId != null)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: .5),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.support_agent_outlined),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          ticket?.ticketNumber.isNotEmpty == true
+                              ? ticket!.ticketNumber
+                              : 'Ticket linked',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        if (ticket?.subject.isNotEmpty == true)
+                          Text(
+                            ticket!.subject,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        if (ticket?.status.isNotEmpty == true)
+                          Text(
+                            ticket!.status.replaceAll('_', ' '),
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (AmcAccess.canOpenSupportTicket(auth))
+                    TextButton(
+                      onPressed: () => _openSupportTicket(ticketId),
+                      child: const Text('Open'),
+                    ),
+                ],
+              ),
+            )
+          else ...[
+            Text(
+              'Raise a ticket from this visit when findings need follow-up. '
+              'It is never created automatically on Complete.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _saving ? null : _raiseSupportTicket,
+              icon: const Icon(Icons.confirmation_number_outlined),
+              label: const Text('Raise Support ticket'),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Future<void> _deleteVisit() async {
@@ -824,6 +979,7 @@ class _AmcVisitDetailScreenState extends ConsumerState<AmcVisitDetailScreen> {
                               },
                             ),
                           ),
+                        _supportTicketSection(context, current, auth),
                         const SizedBox(height: 12),
                         Text(
                           [

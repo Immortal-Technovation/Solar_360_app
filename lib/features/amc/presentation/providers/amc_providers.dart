@@ -60,8 +60,15 @@ class AmcHomeState {
     this.visitFilter = '',
     this.assigneeFilter = '',
     this.plantAmcFilter = '',
+    this.visitScope = '',
     this.error,
   });
+
+  /// `company` | `assigned` (from meta / summary / visits). Empty until known.
+  final String visitScope;
+
+  /// Field staff only see visits assigned to them — hide technician filters.
+  bool get isAssignedScope => visitScope == amcScopeAssigned;
 
   final AmcHomeTab tab;
   final AmcSummary summary;
@@ -97,10 +104,12 @@ class AmcHomeState {
     String? visitFilter,
     String? assigneeFilter,
     String? plantAmcFilter,
+    String? visitScope,
     String? error,
     bool clearError = false,
   }) {
     return AmcHomeState(
+      visitScope: visitScope ?? this.visitScope,
       tab: tab ?? this.tab,
       summary: summary ?? this.summary,
       meta: meta ?? this.meta,
@@ -141,6 +150,7 @@ class AmcHomeNotifier extends Notifier<AmcHomeState> {
         meta: meta,
         summary: summary,
         assignees: assignees,
+        visitScope: _firstScope([meta.visitScope, summary.visitScope]),
       );
       if (state.tab == AmcHomeTab.visits) {
         await _reloadVisits();
@@ -179,9 +189,19 @@ class AmcHomeNotifier extends Notifier<AmcHomeState> {
     }
   }
 
+  String? _firstScope(List<String> candidates) {
+    for (final c in candidates) {
+      if (c.isNotEmpty) return c;
+    }
+    return null;
+  }
+
   Future<void> _reloadSummary() async {
     final summary = await _api.summary();
-    state = state.copyWith(summary: summary);
+    state = state.copyWith(
+      summary: summary,
+      visitScope: _firstScope([summary.visitScope]),
+    );
   }
 
   Future<void> _reloadVisits() async {
@@ -218,6 +238,7 @@ class AmcHomeNotifier extends Notifier<AmcHomeState> {
     state = state.copyWith(
       visits: result.data,
       visitSummary: result.summary,
+      visitScope: _firstScope([result.visitScope]),
     );
   }
 

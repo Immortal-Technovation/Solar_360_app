@@ -20,7 +20,13 @@ class AmcApiService {
 
   Future<AmcSummary> summary() async {
     final res = await _api.get(ApiEndpoints.amcSummary);
-    return AmcSummary.fromJson(_unwrapMap(res));
+    final map = _unwrapMap(res);
+    // `visit_scope` / `scope` may sit beside `data` rather than inside it.
+    if (res is Map && amcScopeFromJson(map).isEmpty) {
+      final outer = amcScopeFromJson(Map<String, dynamic>.from(res));
+      if (outer.isNotEmpty) map['visit_scope'] = outer;
+    }
+    return AmcSummary.fromJson(map);
   }
 
   Future<List<AmcPlant>> plants({
@@ -140,6 +146,35 @@ class AmcApiService {
     }
     final res = await _api.postFormData(ApiEndpoints.amcVisitPhotos(id), form);
     return AmcVisit.fromJson(_unwrapMap(res));
+  }
+
+  /// `POST /api/amc/visits/:id/support-ticket` → **201** `{ visit, ticket }`.
+  /// Permission `amc.update`. One ticket per visit.
+  Future<AmcRaisedTicket> raiseSupportTicket(String id) async {
+    final res = await _api.post(ApiEndpoints.amcVisitSupportTicket(id));
+    var body = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+    // Tolerate `{ data: { visit, ticket } }`.
+    if (body['visit'] == null && body['data'] is Map) {
+      body = Map<String, dynamic>.from(body['data'] as Map);
+    }
+    final rawVisit = body['visit'];
+    final rawTicket = body['ticket'];
+    var visit = rawVisit is Map
+        ? AmcVisit.fromJson(Map<String, dynamic>.from(rawVisit))
+        : await this.visit(id);
+    AmcSupportTicketRef? ticket;
+    if (rawTicket is Map) {
+      ticket =
+          AmcSupportTicketRef.fromJson(Map<String, dynamic>.from(rawTicket));
+      if (ticket.id.isEmpty) ticket = null;
+    }
+    if (ticket != null && visit.supportTicket == null) {
+      visit = visit.copyWith(
+        supportTicketId: ticket.id,
+        supportTicket: ticket,
+      );
+    }
+    return AmcRaisedTicket(visit: visit, ticket: ticket);
   }
 
   Future<void> removeVisit(String id) async {

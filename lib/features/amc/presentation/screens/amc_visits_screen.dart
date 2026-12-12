@@ -288,7 +288,11 @@ class _AmcVisitsScreenState extends ConsumerState<AmcVisitsScreen> {
                           scrollDirection: Axis.horizontal,
                           child: Row(
                             children: [
-                              for (final chip in amcVisitChips)
+                              for (final chip in amcVisitChips.where(
+                                (c) =>
+                                    !(state.isAssignedScope &&
+                                        c.id == 'unassigned'),
+                              ))
                                 Padding(
                                   padding: const EdgeInsets.only(right: 8),
                                   child: FilterChip(
@@ -320,6 +324,7 @@ class _AmcVisitsScreenState extends ConsumerState<AmcVisitsScreen> {
                             ],
                           ),
                         ),
+                        if (!state.isAssignedScope) ...[
                         const SizedBox(height: 8),
                         Builder(
                           builder: (context) {
@@ -359,6 +364,7 @@ class _AmcVisitsScreenState extends ConsumerState<AmcVisitsScreen> {
                             );
                           },
                         ),
+                        ],
                         const SizedBox(height: 12),
                         if (state.isLoading)
                           const Padding(

@@ -1277,6 +1277,17 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.left-3.top-3 > button {',
     '  flex-shrink: 0 !important;',
     '}',
+    /* Full screen Plan/SLD: Exit button sits top-right on its own row; the
+       Regenerate/PDF/Download toolbar moves just below it (no overlap). */
+    'html.solar360-map-fs.solar360-sheet-view .solar360-sheet-controls {',
+    '  top: 8px !important;',
+    '}',
+    'html.solar360-map-fs.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .absolute.right-3.top-3 {',
+    '  top: 52px !important;',
+    '}',
+    'html.solar360-map-fs.solar360-sheet-view section.relative > .absolute.inset-0.z-10 .overflow-auto {',
+    '  padding-top: 6.5rem !important;',
+    '}',
     '@media (max-width: 420px) {',
     '  .solar360-sheet-controls {',
     '    right: 8px !important;',

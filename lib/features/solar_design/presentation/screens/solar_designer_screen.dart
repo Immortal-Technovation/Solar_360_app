@@ -720,9 +720,14 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     '  margin-right: 0 !important;',
     '  box-sizing: border-box !important;',
     '}',
-    /* Block editor drag must receive touches (parent scroller is pan-x/pan-y) */
+    /* Blocks view: canvas background must scroll the sheet (web sets touch-none
+       on the whole SVG, which blocked scrolling). Only the draggable blocks
+       keep touch-action none so drag-to-rearrange still works. */
     'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 svg.touch-none,',
     'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 svg[class*="touch-none"] {',
+    '  touch-action: pan-x pan-y !important;',
+    '}',
+    'html.solar360-sheet-view section.relative > .absolute.inset-0.z-10 svg[class*="touch-none"] g[style*="cursor"] {',
     '  touch-action: none !important;',
     '}',
     /* Same position style as Map Full Screen — under Download/SVG on the right */

@@ -995,32 +995,20 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     var target = findSheetZoomTarget(root);
     if (!target) return;
     target.style.transform = z === 1 ? '' : 'scale(' + z + ')';
-    // Expand layout box so overflow-auto can pan the scaled sheet
-    // equally left/right (and down). Left margin was missing before, so
-    // zoomed Plan/SLD could only pan to the right.
-    if (z === 1) {
-      target.style.marginTop = '';
-      target.style.marginBottom = '';
-      target.style.marginLeft = '';
-      target.style.marginRight = '';
-    } else {
-      var h = target.scrollHeight || target.offsetHeight || 0;
-      var w = target.scrollWidth || target.offsetWidth || 0;
-      var extraW = Math.max(0, w * (z - 1));
-      var extraH = Math.max(0, h * (z - 1));
-      // top-left origin → content grows right/down; still add a little left
-      // gutter so users can pan past the left edge the same as the right.
-      var gutter = Math.max(24, Math.round(extraW * 0.15));
-      target.style.marginTop = '';
-      target.style.marginLeft = gutter + 'px';
-      target.style.marginRight = (extraW + gutter) + 'px';
-      target.style.marginBottom = extraH + 'px';
-      var scroller = target.parentElement;
-      if (scroller && /overflow-auto/.test(scroller.className || '')) {
-        // Start with a left gutter visible so first pan can go either way.
-        if (scroller.scrollLeft < 1) scroller.scrollLeft = gutter;
-      }
-    }
+    // Never touch margins: the Plan sheet wrapper uses `my-auto` to stay
+    // vertically centered, and a fixed margin-bottom pushed it to the bottom.
+    // Scaled content already extends the scrollable area right/down, so
+    // top-left origin gives equal left/right panning when zoomed in; when
+    // zoomed out (<1) scale around the centre so the sheet stays centred.
+    target.style.marginTop = '';
+    target.style.marginBottom = '';
+    target.style.marginLeft = '';
+    target.style.marginRight = '';
+    target.style.setProperty(
+      'transform-origin',
+      z < 1 ? 'center center' : 'top left',
+      'important'
+    );
   }
 
   function bumpSheetZoom(delta) {
@@ -1291,6 +1279,19 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
     } catch (e) {}
   }
 
+  /** Hide the web "SVG" download button on Plan / SLD (app only). */
+  function hideSheetSvgButtons() {
+    var root = findActiveSheetRoot();
+    if (!root) return;
+    var btns = root.querySelectorAll('button');
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (b.getAttribute('data-solar360')) continue;
+      var t = (b.textContent || '').replace(/\\s+/g, ' ').trim().toUpperCase();
+      if (t === 'SVG') b.style.setProperty('display', 'none', 'important');
+    }
+  }
+
   /** Toggle sheet/3D classes; keep host controls placed for the active view. */
   function syncSheetViewMode() {
     try {
@@ -1311,6 +1312,7 @@ class _SolarDesignerScreenState extends ConsumerState<SolarDesignerScreen> {
       }
       if (sheet) {
         ensureSheetHostControls(document);
+        hideSheetSvgButtons();
       } else {
         ensureMapHostControls(document);
         // Reset sheet zoom when leaving Plan/SLD so next open starts at 1x
